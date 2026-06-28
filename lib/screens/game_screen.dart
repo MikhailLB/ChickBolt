@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -6,11 +7,13 @@ import 'package:flutter/services.dart';
 
 import '../game/assets.dart';
 import '../game/board_painter.dart';
+import '../game/chicken_dialogue.dart';
 import '../game/game_session.dart';
 import '../game/image_store.dart';
 import '../game/knife_game_controller.dart';
 import '../game/level_config.dart';
 import '../game/sfx.dart';
+import '../game/skin_catalog.dart';
 
 class GameScreen extends StatefulWidget {
   const GameScreen({super.key});
@@ -29,6 +32,15 @@ class _GameScreenState extends State<GameScreen>
   bool _winHandled = false;
   bool _deadHandled = false;
   bool _victory = false;
+  KnifeSkin? _pendingDrop;
+
+  /// Currently displayed chicken speech bubble. `null` hides the bubble.
+  ChickenLine? _bubble;
+
+  /// Index of the next intro line to play for the active boss script.
+  int _bossIntroStep = 0;
+  Timer? _bubbleTimer;
+  Timer? _bossIntroTimer;
 
   GameSession get session => GameSession.instance;
 
@@ -42,10 +54,16 @@ class _GameScreenState extends State<GameScreen>
     _ticker = createTicker(_onFrame)..start();
   }
 
-  /// Plays the hit sound and gives a short haptic bump on every knife landing.
+  /// Plays the hit sound, gives a short haptic bump, and (for bosses) shows
+  /// the occasional taunt bubble.
   void _onKnifeHit() {
     Sfx.instance.knifeHit();
     HapticFeedback.heavyImpact();
+    final level = controller.level;
+    if (level.isBoss) {
+      final taunt = ChickenChatter.bossTaunt(level, controller.knivesLanded);
+      if (taunt != null) _showBubble(taunt, duration: const Duration(seconds: 2));
+    }
   }
 
   void _loadStage(int stage) {
@@ -53,6 +71,52 @@ class _GameScreenState extends State<GameScreen>
     _winHandled = false;
     _deadHandled = false;
     controller.load(RunDirector.build(stage));
+
+    // Reset speech UI for the new opponent.
+    _bubbleTimer?.cancel();
+    _bossIntroTimer?.cancel();
+    setState(() => _bubble = null);
+    _bossIntroStep = 0;
+    _scheduleEntryDialogue();
+  }
+
+  /// Picks the first line for the freshly loaded level.
+  ///
+  /// Regular enemies say one short greeting that fades after ~3 seconds.
+  /// Bosses speak a scripted 3-line intro, one line at a time, every ~2.4 s.
+  void _scheduleEntryDialogue() {
+    final level = controller.level;
+    if (level.isBoss) {
+      final lines = ChickenChatter.bossIntro(level);
+      if (lines.isEmpty) return;
+      _showBubble(lines.first, duration: const Duration(seconds: 3));
+      _bossIntroStep = 1;
+      _bossIntroTimer = Timer.periodic(const Duration(milliseconds: 2400), (t) {
+        if (!mounted || _bossIntroStep >= lines.length) {
+          t.cancel();
+          return;
+        }
+        _showBubble(lines[_bossIntroStep],
+            duration: const Duration(seconds: 3));
+        _bossIntroStep++;
+        if (_bossIntroStep >= lines.length) t.cancel();
+      });
+    } else {
+      final greeting = ChickenChatter.greetingFor(level);
+      if (greeting != null) {
+        _showBubble(greeting, duration: const Duration(milliseconds: 2600));
+      }
+    }
+  }
+
+  void _showBubble(ChickenLine line, {required Duration duration}) {
+    _bubbleTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _bubble = line);
+    _bubbleTimer = Timer(duration, () {
+      if (!mounted) return;
+      setState(() => _bubble = null);
+    });
   }
 
   void _onEggCollected(int coins) {
@@ -70,10 +134,24 @@ class _GameScreenState extends State<GameScreen>
     if (controller.phase == GamePhase.won && !_winHandled) {
       _winHandled = true;
       _awardClearScore();
+
+      // Bosses can drop a unique skin reward.
+      final level = controller.level;
+      KnifeSkin? dropped;
+      if (level.isBoss) {
+        dropped = session.grantBossDrop(level.location.name);
+      }
+
       final isFinal = _stage >= RunDirector.totalStages - 1;
       if (isFinal) {
         session.grantVictoryReward();
-        setState(() => _victory = true);
+        setState(() {
+          _pendingDrop = dropped;
+          _victory = true;
+        });
+      } else if (dropped != null) {
+        // Pause progression until the player closes the drop dialog.
+        setState(() => _pendingDrop = dropped);
       } else {
         Future.delayed(const Duration(milliseconds: 900), () {
           if (mounted) setState(() => _loadStage(_stage + 1));
@@ -83,6 +161,17 @@ class _GameScreenState extends State<GameScreen>
     if (controller.phase == GamePhase.dead && !_deadHandled) {
       _deadHandled = true;
       if (mounted) setState(() {});
+    }
+  }
+
+  void _dismissDrop() {
+    final wasFinal = _victory;
+    setState(() => _pendingDrop = null);
+    if (!wasFinal) {
+      // Advance to the next stage once the drop has been acknowledged.
+      Future.delayed(const Duration(milliseconds: 100), () {
+        if (mounted) setState(() => _loadStage(_stage + 1));
+      });
     }
   }
 
@@ -105,13 +194,16 @@ class _GameScreenState extends State<GameScreen>
   @override
   void dispose() {
     _ticker.dispose();
+    _bubbleTimer?.cancel();
+    _bossIntroTimer?.cancel();
     controller.removeListener(_onTick);
     controller.dispose();
     super.dispose();
   }
 
-  bool get _flipKnife =>
-      session.selectedSkin == 0 || session.selectedSkin == 1;
+  /// Karambit skin sprites (baseIndex 0 and 1) face the wrong way for the
+  /// throwing animation and need to be flipped 180°.
+  bool _flipForBase(int baseIndex) => baseIndex == 0 || baseIndex == 1;
 
   @override
   Widget build(BuildContext context) {
@@ -123,7 +215,9 @@ class _GameScreenState extends State<GameScreen>
 
     final store = ImageStore.instance;
     final level = controller.level;
-    final skin = GameAssets.knives[session.selectedSkin];
+    final equipped = session.equippedSkin;
+    final skinAsset = equipped.baseAsset;
+    final skinFlip = _flipForBase(equipped.baseIndex);
 
     return Scaffold(
       body: GestureDetector(
@@ -137,16 +231,17 @@ class _GameScreenState extends State<GameScreen>
                 controller: controller,
                 background: store.get(level.location.background),
                 target: store.get(level.targetAsset),
-                knife: store.get(skin),
+                knife: store.get(skinAsset),
                 spike: store.get(level.spikeAsset),
                 egg: store.get(GameAssets.goldenEgg),
-                flipKnife: _flipKnife,
+                flipKnife: skinFlip,
                 proceduralSky: level.location.proceduralSky,
+                knifeTint: equipped.tint,
               ),
             ),
             AnimatedBuilder(
               animation: controller,
-              builder: (context, _) => _buildHud(context, skin),
+              builder: (context, _) => _buildHud(context, skinAsset, skinFlip),
             ),
           ],
         ),
@@ -154,7 +249,7 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _buildHud(BuildContext context, String skin) {
+  Widget _buildHud(BuildContext context, String skin, bool flipKnife) {
     final level = controller.level;
     return SafeArea(
       child: Stack(
@@ -186,6 +281,20 @@ class _GameScreenState extends State<GameScreen>
               ),
             ),
 
+          // Chicken speech bubble — anchored just above the chicken.
+          if (_bubble != null)
+            Positioned(
+              left: 24,
+              right: 24,
+              top: level.isBoss ? 110 : 78,
+              child: _ChickenBubble(
+                speaker: level.isBoss
+                    ? ChickenChatter.bossNameFor(level)
+                    : null,
+                line: _bubble!,
+              ),
+            ),
+
           if (controller.phase == GamePhase.intro)
             const Align(
               alignment: Alignment(0, 0.62),
@@ -202,12 +311,18 @@ class _GameScreenState extends State<GameScreen>
                 skin: skin,
                 remaining: controller.knivesRemaining,
                 total: controller.knivesToWin,
-                flip: _flipKnife,
+                flip: flipKnife,
               ),
             ),
           ),
 
-          if (_victory)
+          if (_pendingDrop != null)
+            _BossDropOverlay(
+              skin: _pendingDrop!,
+              defeatLine: ChickenChatter.defeatLineFor(level),
+              onContinue: _dismissDrop,
+            )
+          else if (_victory)
             _victoryOverlay()
           else if (controller.phase == GamePhase.dead)
             _deathOverlay(),
@@ -667,6 +782,192 @@ class _RoundIconButton extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(10),
           child: Icon(icon, color: Colors.white, size: 24),
+        ),
+      ),
+    );
+  }
+}
+
+/// Modal shown right after a boss is defeated, announcing the new skin drop.
+class _BossDropOverlay extends StatelessWidget {
+  const _BossDropOverlay({
+    required this.skin,
+    required this.onContinue,
+    this.defeatLine,
+  });
+  final KnifeSkin skin;
+  final ChickenLine? defeatLine;
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = skin.rarity.accent;
+    return _OverlayCard(
+      accent: accent,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (defeatLine != null) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white24),
+              ),
+              child: Text(
+                '"${defeatLine!.text}"',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 13,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+          ],
+          const Text(
+            'BOSS DROP',
+            style: TextStyle(
+              color: Color(0xFFFFE082),
+              fontSize: 14,
+              fontWeight: FontWeight.w900,
+              letterSpacing: 3,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: 130,
+            height: 130,
+            child: ColorFiltered(
+              colorFilter: skin.tint != null
+                  ? ColorFilter.mode(skin.tint!, BlendMode.modulate)
+                  : const ColorFilter.mode(Colors.white, BlendMode.dst),
+              child: Image.asset(skin.baseAsset, fit: BoxFit.contain),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            skin.name,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 22,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: accent.withValues(alpha: 0.7)),
+            ),
+            child: Text(
+              skin.rarity.label,
+              style: TextStyle(
+                color: accent,
+                fontSize: 11,
+                fontWeight: FontWeight.w900,
+                letterSpacing: 2,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Text(
+              skin.flavor,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white70,
+                fontSize: 13,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          _MenuButton(
+            label: 'CONTINUE',
+            color: const Color(0xFFFF6F00),
+            icon: Icons.arrow_forward_rounded,
+            onTap: onContinue,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Speech bubble used to show chicken lines (regular greetings + boss intros).
+///
+/// Fades in/out via [AnimatedSwitcher] so a new line gracefully replaces the
+/// previous one. The optional [speaker] line is shown as a small title above
+/// the body — used for boss names like "The Hen Queen".
+class _ChickenBubble extends StatelessWidget {
+  const _ChickenBubble({required this.line, this.speaker});
+
+  final ChickenLine line;
+  final String? speaker;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutBack,
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.85, end: 1).animate(anim),
+          alignment: Alignment.bottomCenter,
+          child: child,
+        ),
+      ),
+      child: Container(
+        key: ValueKey(line.text),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.94),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFFFB300), width: 2),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            if (speaker != null) ...[
+              Text(
+                speaker!.toUpperCase(),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFFB85C00),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w900,
+                  letterSpacing: 2,
+                ),
+              ),
+              const SizedBox(height: 4),
+            ],
+            Text(
+              line.text,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Color(0xFF1A1A2E),
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                height: 1.3,
+              ),
+            ),
+          ],
         ),
       ),
     );

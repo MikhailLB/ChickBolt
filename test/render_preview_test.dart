@@ -17,6 +17,7 @@ Future<void> _renderPreview({
   required int stage,
   required int skinIndex,
   bool shatter = false,
+  Color? knifeTint,
 }) async {
   final store = ImageStore.instance;
   final level = RunDirector.build(stage);
@@ -59,6 +60,7 @@ Future<void> _renderPreview({
     egg: eg,
     flipKnife: skinIndex == 0 || skinIndex == 1,
     proceduralSky: level.location.proceduralSky,
+    knifeTint: knifeTint,
   ).paint(canvas, size);
   final image =
       await recorder.endRecording().toImage(size.width.toInt(), size.height.toInt());
@@ -88,6 +90,14 @@ void main() {
       file: 'build/preview/board_heaven.png',
       stage: RunDirector.totalStages - 1,
       skinIndex: 0,
+    );
+    // Tinted knife (Royal Crown style — gold modulate) to verify that the
+    // skin colour-filter pipeline survived the painter refactor.
+    await _renderPreview(
+      file: 'build/preview/board_tinted.png',
+      stage: 4,
+      skinIndex: 2,
+      knifeTint: const Color(0xFFFFD54F),
     );
   });
 }

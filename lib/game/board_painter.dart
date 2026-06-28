@@ -32,6 +32,7 @@ class BoardPainter extends CustomPainter {
     required this.egg,
     required this.flipKnife,
     required this.proceduralSky,
+    this.knifeTint,
   }) : super(repaint: controller);
 
   final KnifeGameController controller;
@@ -42,6 +43,20 @@ class BoardPainter extends CustomPainter {
   final ui.Image? egg;
   final bool flipKnife;
   final bool proceduralSky;
+
+  /// Optional colour mix applied to the knife sprite. Used to render skin
+  /// variants without packing extra pixel art per skin.
+  final Color? knifeTint;
+
+  /// Cached paint used when drawing the knife — recreated only when the tint
+  /// changes between repaints.
+  Paint get _knifePaint {
+    final p = Paint();
+    if (knifeTint != null) {
+      p.colorFilter = ColorFilter.mode(knifeTint!, BlendMode.modulate);
+    }
+    return p;
+  }
 
   // Sprite sizing / placement relative to the target radius.
   // Knives are drawn BEHIND the body: positioned so the blade is buried in the
@@ -188,6 +203,7 @@ class BoardPainter extends CustomPainter {
         pointOutward: true,
       );
     }
+    final knifePaint = _knifePaint;
     for (final k in controller.stuck) {
       _radialSprite(
         canvas,
@@ -197,6 +213,7 @@ class BoardPainter extends CustomPainter {
         spriteSize: radius * _knifeSize,
         pointOutward: false,
         flip: flipKnife,
+        paint: knifePaint,
       );
     }
 
@@ -285,6 +302,7 @@ class BoardPainter extends CustomPainter {
     required double spriteSize,
     required bool pointOutward,
     bool flip = false,
+    Paint? paint,
   }) {
     if (img == null) return;
     final pos = Offset(math.cos(angle), math.sin(angle)) * distance;
@@ -297,7 +315,7 @@ class BoardPainter extends CustomPainter {
         Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble());
     final dst = Rect.fromCenter(
         center: Offset.zero, width: spriteSize, height: spriteSize);
-    canvas.drawImageRect(img, src, dst, Paint());
+    canvas.drawImageRect(img, src, dst, paint ?? Paint());
     canvas.restore();
   }
 
@@ -372,7 +390,7 @@ class BoardPainter extends CustomPainter {
     );
     final dst = Rect.fromCenter(
         center: Offset.zero, width: spriteSize, height: spriteSize);
-    canvas.drawImageRect(knife!, src, dst, Paint());
+    canvas.drawImageRect(knife!, src, dst, _knifePaint);
     canvas.restore();
   }
 

@@ -4,10 +4,14 @@ import 'package:flutter/material.dart';
 
 import '../game/assets.dart';
 import '../game/game_session.dart';
+import '../game/lore.dart';
 import 'game_screen.dart';
+import 'lore_screen.dart';
+import 'shop_screen.dart';
 import 'web_view_screen.dart';
 
-/// Title screen: start the run, buy / equip knife skins and review coins.
+/// Title screen. From here the player can start a run, open the shop or read
+/// the lore. Coins / best score are shown at the top.
 class MenuScreen extends StatefulWidget {
   const MenuScreen({super.key});
 
@@ -41,9 +45,19 @@ class _MenuScreenState extends State<MenuScreen>
         .then((_) => setState(() {}));
   }
 
+  void _openShop() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ShopScreen()))
+        .then((_) => setState(() {}));
+  }
+
+  void _openLore() {
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const LoreScreen()));
+  }
+
   @override
   Widget build(BuildContext context) {
-    final s = GameSession.instance;
     return Scaffold(
       body: Stack(
         fit: StackFit.expand,
@@ -51,7 +65,8 @@ class _MenuScreenState extends State<MenuScreen>
           Image.asset(
             GameAssets.bgHell,
             fit: BoxFit.cover,
-            errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF241636)),
+            errorBuilder: (_, _, _) =>
+                const ColoredBox(color: Color(0xFF241636)),
           ),
           const DecoratedBox(
             decoration: BoxDecoration(
@@ -69,29 +84,59 @@ class _MenuScreenState extends State<MenuScreen>
                 children: [
                   const SizedBox(height: 16),
                   _title(),
-                  const SizedBox(height: 12),
-                  _coinBar(s),
+                  const SizedBox(height: 6),
+                  Text(
+                    LoreBook.tagline,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13,
+                      fontStyle: FontStyle.italic,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _coinBar(GameSession.instance),
                   const Spacer(),
                   AnimatedBuilder(
                     animation: _float,
                     builder: (context, child) => Transform.translate(
-                      offset: Offset(0, math.sin(_float.value * math.pi) * 10),
+                      offset:
+                          Offset(0, math.sin(_float.value * math.pi) * 10),
                       child: child,
                     ),
                     child: Image.asset(
                       GameAssets.roastChicken,
-                      width: 150,
-                      height: 150,
+                      width: 140,
+                      height: 140,
                       errorBuilder: (_, _, _) =>
-                          const SizedBox(width: 150, height: 150),
+                          const SizedBox(width: 140, height: 140),
                     ),
                   ),
                   const Spacer(),
-                  const _SectionLabel('KNIFE SKINS'),
-                  const SizedBox(height: 10),
-                  _ShopRow(onChanged: () => setState(() {})),
-                  const SizedBox(height: 22),
                   _playButton(),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _SecondaryButton(
+                          icon: Icons.storefront,
+                          label: 'SHOP',
+                          color: const Color(0xFFFF8A00),
+                          onTap: _openShop,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _SecondaryButton(
+                          icon: Icons.menu_book_rounded,
+                          label: 'LORE',
+                          color: const Color(0xFF7E57C2),
+                          onTap: _openLore,
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 12),
                   _legalLinks(context),
                   const SizedBox(height: 10),
@@ -137,7 +182,8 @@ class _MenuScreenState extends State<MenuScreen>
             'https://chiickbolt.com/privacy-policy.html',
           ),
         ),
-        const Text('   •   ', style: TextStyle(color: Colors.white30, fontSize: 12)),
+        const Text('   •   ',
+            style: TextStyle(color: Colors.white30, fontSize: 12)),
         link(
           'Support',
           () => open('Support', 'https://chiickbolt.com/support.html'),
@@ -158,14 +204,13 @@ class _MenuScreenState extends State<MenuScreen>
             fontWeight: FontWeight.w900,
             letterSpacing: 3,
             shadows: [
-              Shadow(color: Color(0xFF6D4C00), blurRadius: 2, offset: Offset(2, 3)),
+              Shadow(
+                  color: Color(0xFF6D4C00),
+                  blurRadius: 2,
+                  offset: Offset(2, 3)),
               Shadow(color: Colors.black87, blurRadius: 14),
             ],
           ),
-        ),
-        Text(
-          'climb from hell to the heavens',
-          style: TextStyle(color: Colors.white70, fontSize: 13, letterSpacing: 1),
         ),
       ],
     );
@@ -230,8 +275,8 @@ class _MenuScreenState extends State<MenuScreen>
           foregroundColor: Colors.white,
           elevation: 8,
           shadowColor: const Color(0xFFFF6F00),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18)),
         ),
         child: const Text(
           'PLAY',
@@ -246,133 +291,42 @@ class _MenuScreenState extends State<MenuScreen>
   }
 }
 
-class _SectionLabel extends StatelessWidget {
-  const _SectionLabel(this.text);
-  final String text;
+class _SecondaryButton extends StatelessWidget {
+  const _SecondaryButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      text,
-      style: const TextStyle(
-        color: Colors.white60,
-        fontSize: 13,
-        letterSpacing: 2,
-        fontWeight: FontWeight.w700,
-      ),
-    );
-  }
-}
-
-/// Knife-skin shop: tap to equip an owned skin or buy a locked one with coins.
-class _ShopRow extends StatelessWidget {
-  const _ShopRow({required this.onChanged});
-  final VoidCallback onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = GameSession.instance;
     return SizedBox(
-      height: 104,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: GameAssets.knives.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 12),
-        itemBuilder: (context, i) {
-          final owned = s.isOwned(i);
-          final selected = i == s.selectedSkin;
-          final price = s.priceOf(i);
-          final canBuy = !owned && s.coins >= price;
-
-          return GestureDetector(
-            onTap: () {
-              if (owned) {
-                s.equip(i);
-              } else if (canBuy) {
-                s.buySkin(i);
-              } else {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Not enough golden eggs'),
-                    duration: Duration(milliseconds: 900),
-                  ),
-                );
-                return;
-              }
-              onChanged();
-            },
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: 86,
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: selected
-                      ? const Color(0xFFFFB300)
-                      : (owned ? Colors.white30 : Colors.white12),
-                  width: selected ? 3 : 1.5,
-                ),
-                boxShadow: selected
-                    ? [
-                        BoxShadow(
-                          color: const Color(0xFFFFB300).withValues(alpha: 0.5),
-                          blurRadius: 12,
-                        ),
-                      ]
-                    : null,
-              ),
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: Opacity(
-                      opacity: owned ? 1 : 0.55,
-                      child: Image.asset(GameAssets.knives[i]),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  _statusChip(owned, selected, price),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _statusChip(bool owned, bool selected, int price) {
-    if (selected) {
-      return const Text(
-        'EQUIPPED',
-        style: TextStyle(
-          color: Color(0xFFFFD54F),
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-        ),
-      );
-    }
-    if (owned) {
-      return const Text(
-        'TAP TO USE',
-        style: TextStyle(color: Colors.white70, fontSize: 10),
-      );
-    }
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Image.asset(GameAssets.goldenEgg, width: 12, height: 12),
-        const SizedBox(width: 3),
-        Text(
-          '$price',
+      height: 50,
+      child: ElevatedButton.icon(
+        onPressed: onTap,
+        icon: Icon(icon, size: 20),
+        label: Text(
+          label,
           style: const TextStyle(
-            color: Colors.white,
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
+            fontSize: 15,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 2,
           ),
         ),
-      ],
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          elevation: 4,
+          shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14)),
+        ),
+      ),
     );
   }
 }
